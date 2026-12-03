@@ -65,16 +65,31 @@ const UNIT_LABELS: Record<MeasurementUnit, string> = {
 };
 
 const INITIAL_FORM: ConfigurationForm = {
-  name: "",
+  name: "Corporate Office",
   type: "office",
   shape: "rectangle",
   lengthMm: 24_000,
   widthMm: 18_000,
-  totalHeightMm: 12_000,
-  floorCount: 3,
+  totalHeightMm: 18_600,
+  floorCount: 5,
   unit: "m",
   boundary: createPresetBoundary("rectangle", 24_000, 18_000),
-  floorConfigurations: defaultFloorConfigurations(3, 12_000, 24_000, 18_000),
+  floorConfigurations: defaultFloorConfigurations(
+    5,
+    18_600,
+    24_000,
+    18_000,
+  ).map((floor, index) => ({
+    ...floor,
+    heightMm: index === 0 ? 4_200 : 3_600,
+    name: [
+      "Ground Floor · Reception & Client Services",
+      "Level 01 · Collaboration & Meeting",
+      "Level 02 · Corporate Offices",
+      "Level 03 · Executive & Board Suite",
+      "Level 04 · Training & Staff Amenities",
+    ][index] ?? floor.name,
+  })),
 };
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -331,7 +346,9 @@ export default function BuildingConfigurationForm({
         );
         await readResponse<unknown[]>(generateResponse);
       }
-      router.push("/dashboard");
+      router.push(
+        buildingId ? "/dashboard" : `/buildings/${savedBuilding.id}/floors`,
+      );
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Unable to save this building.",

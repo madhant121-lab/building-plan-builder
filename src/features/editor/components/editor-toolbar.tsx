@@ -9,6 +9,7 @@ const tools: { id: EditorTool; label: string; shortcut: string }[] = [
   { id: "dimension", label: "Dimension", shortcut: "M" },
   { id: "wall", label: "Wall", shortcut: "W" },
   { id: "room", label: "Room", shortcut: "R" },
+  { id: "polygonRoom", label: "Freeform room", shortcut: "P" },
   { id: "rectangle", label: "Rectangle", shortcut: "G" },
   { id: "door", label: "Door", shortcut: "D" },
   { id: "window", label: "Window", shortcut: "N" },

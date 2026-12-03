@@ -8,6 +8,7 @@ export interface FloorSummary extends FloorConfiguration {
   boundary: Point[];
   status: DesignStatus;
   areaMm2: number;
+  elementCount?: number;
   createdAt: string;
   updatedAt: string;
 }

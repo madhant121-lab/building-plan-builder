@@ -1,5 +1,6 @@
 import type { EditorElement } from "@/types/editor";
 import type { Point } from "@/types/geometry";
+import { hasSelfIntersection, polygonAreaMm2 } from "../../geometry/polygon.ts";
 
 export type EditorTool =
   | "select"
@@ -7,6 +8,7 @@ export type EditorTool =
   | "dimension"
   | "wall"
   | "room"
+  | "polygonRoom"
   | "rectangle"
   | "door"
   | "window"
@@ -19,6 +21,30 @@ export interface CanvasRect {
   y: number;
   width: number;
   height: number;
+}
+
+export function clampCanvasPosition(
+  position: Point,
+  viewport: { width: number; height: number },
+  floor: { lengthMm: number; widthMm: number },
+  scale: number,
+): Point {
+  const clampAxis = (
+    offset: number,
+    viewportSize: number,
+    floorSize: number,
+  ) => {
+    const difference = viewportSize - floorSize * scale;
+    if (difference >= 0) return difference / 2;
+    const minimum = Math.min(0, difference);
+    const maximum = Math.max(0, difference);
+    return Math.max(minimum, Math.min(maximum, offset));
+  };
+
+  return {
+    x: clampAxis(position.x, viewport.width, floor.lengthMm),
+    y: clampAxis(position.y, viewport.height, floor.widthMm),
+  };
 }
 
 export function getGridStep(pixelsPerMm: number): number {
@@ -54,8 +80,49 @@ export function createElementId(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+export function createPolygonRoom(points: Point[]): EditorElement | null {
+  const outline = points.filter(
+    (point, index) =>
+      index === 0 ||
+      point.x !== points[index - 1]?.x ||
+      point.y !== points[index - 1]?.y,
+  );
+  if (
+    outline.length > 1 &&
+    outline[0]?.x === outline[outline.length - 1]?.x &&
+    outline[0]?.y === outline[outline.length - 1]?.y
+  ) {
+    outline.pop();
+  }
+  if (
+    outline.length < 3 ||
+    polygonAreaMm2(outline) === 0 ||
+    hasSelfIntersection(outline)
+  ) {
+    return null;
+  }
+
+  const minX = Math.min(...outline.map((point) => point.x));
+  const minY = Math.min(...outline.map((point) => point.y));
+  const maxX = Math.max(...outline.map((point) => point.x));
+  const maxY = Math.max(...outline.map((point) => point.y));
+  return {
+    id: createElementId(),
+    type: "room",
+    name: "Room",
+    geometry: outline.map((point) => ({
+      x: point.x - minX,
+      y: point.y - minY,
+    })),
+    dimensions: { lengthMm: maxX - minX, widthMm: maxY - minY },
+    position: { x: minX, y: minY },
+    rotation: 0,
+    properties: { roomType: "office" },
+  };
+}
+
 export function createEditorElement(
-  type: Exclude<EditorTool, "select" | "pan">,
+  type: Exclude<EditorTool, "select" | "pan" | "polygonRoom">,
   first: Point,
   second: Point,
 ): EditorElement {

@@ -25,6 +25,7 @@ const TOOL_SHORTCUTS: Record<string, EditorTool> = {
   h: "pan",
   w: "wall",
   r: "room",
+  p: "polygonRoom",
   g: "rectangle",
   d: "door",
   n: "window",

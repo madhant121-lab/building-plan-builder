@@ -14,9 +14,12 @@ import {
 import type Konva from "konva";
 import type { FloorSummary } from "@/types/floor";
 import type { EditorElement } from "@/types/editor";
+import type { Point } from "@/types/geometry";
 import type { MeasurementUnit } from "@/constants";
 import {
+  clampCanvasPosition,
   createEditorElement,
+  createPolygonRoom,
   getCanvasRect,
   getGridStep,
   snapPoint,
@@ -311,10 +314,14 @@ export default function FloorCanvas({
   const transformerRef = useRef<Konva.Transformer>(null);
   const elementRefs = useRef(new Map<string, Konva.Group>());
   const drawStartRef = useRef<{ x: number; y: number } | null>(null);
+  const polygonPointsRef = useRef<Point[]>([]);
   const [dimensions, setDimensions] = useState({ width: 1000, height: 650 });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [drawing, setDrawing] = useState<{ x: number; y: number; endX: number; endY: number } | null>(null);
+  const [polygonPoints, setPolygonPoints] = useState<Point[]>([]);
+  const [polygonPointer, setPolygonPointer] = useState<Point | null>(null);
+  const [polygonError, setPolygonError] = useState("");
   const [alignmentGuides, setAlignmentGuides] = useState<{ x?: number; y?: number }>({});
 
   useEffect(() => {
@@ -338,8 +345,14 @@ export default function FloorCanvas({
   const scale = baseScale * zoom;
   const baseX = (dimensions.width - floor.lengthMm * scale) / 2;
   const baseY = (dimensions.height - floor.widthMm * scale) / 2;
-  const originX = baseX + pan.x;
-  const originY = baseY + pan.y;
+  const canvasPosition = clampCanvasPosition(
+    { x: baseX + pan.x, y: baseY + pan.y },
+    dimensions,
+    floor,
+    scale,
+  );
+  const originX = canvasPosition.x;
+  const originY = canvasPosition.y;
   const stepMm = useMemo(() => getGridStep(scale), [scale]);
   const grid = useMemo(
     () => gridLines(floor.lengthMm, floor.widthMm, stepMm),
@@ -383,6 +396,50 @@ export default function FloorCanvas({
     );
   }, [elements, originX, originY, scale, snapping, stepMm]);
 
+  const clearPolygon = useCallback(() => {
+    polygonPointsRef.current = [];
+    setPolygonPoints([]);
+    setPolygonPointer(null);
+    setPolygonError("");
+  }, []);
+
+  const finishPolygonRoom = useCallback(() => {
+    const room = createPolygonRoom(polygonPointsRef.current);
+    if (!room) {
+      setPolygonError("Add at least three corners that form a valid room outline.");
+      return;
+    }
+    onCreate(room);
+    clearPolygon();
+  }, [clearPolygon, onCreate]);
+
+  useEffect(() => {
+    if (tool !== "polygonRoom" && polygonPointsRef.current.length > 0) {
+      clearPolygon();
+    }
+  }, [clearPolygon, tool]);
+
+  useEffect(() => {
+    if (tool !== "polygonRoom") return;
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)
+      ) {
+        return;
+      }
+      if (event.key === "Escape") {
+        clearPolygon();
+      } else if (event.key === "Enter" && polygonPointsRef.current.length >= 3) {
+        event.preventDefault();
+        finishPolygonRoom();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [clearPolygon, finishPolygonRoom, tool]);
+
   function startDrawing() {
     if (tool === "select" || tool === "pan") return;
     const point = pointFromPointer();
@@ -392,6 +449,10 @@ export default function FloorCanvas({
   }
 
   function moveDrawing() {
+    if (tool === "polygonRoom") {
+      setPolygonPointer(pointFromPointer());
+      return;
+    }
     if (!drawStartRef.current) return;
     const point = pointFromPointer();
     if (!point) return;
@@ -406,7 +467,13 @@ export default function FloorCanvas({
   function finishDrawing() {
     const start = drawStartRef.current;
     const point = pointFromPointer();
-    if (!start || !point || tool === "select" || tool === "pan") {
+    if (
+      !start ||
+      !point ||
+      tool === "select" ||
+      tool === "pan" ||
+      tool === "polygonRoom"
+    ) {
       drawStartRef.current = null;
       setDrawing(null);
       return;
@@ -434,9 +501,20 @@ export default function FloorCanvas({
     const nextScale = baseScale * nextZoom;
     const worldX = (pointer.x - stage.x()) / scale;
     const worldY = (pointer.y - stage.y()) / scale;
+    const nextBaseX = (dimensions.width - floor.lengthMm * nextScale) / 2;
+    const nextBaseY = (dimensions.height - floor.widthMm * nextScale) / 2;
+    const nextPosition = clampCanvasPosition(
+      {
+        x: pointer.x - worldX * nextScale,
+        y: pointer.y - worldY * nextScale,
+      },
+      dimensions,
+      floor,
+      nextScale,
+    );
     setPan({
-      x: pointer.x - worldX * nextScale - (dimensions.width - floor.lengthMm * nextScale) / 2,
-      y: pointer.y - worldY * nextScale - (dimensions.height - floor.widthMm * nextScale) / 2,
+      x: nextPosition.x - nextBaseX,
+      y: nextPosition.y - nextBaseY,
     });
     setZoom(nextZoom);
   }
@@ -544,6 +622,9 @@ export default function FloorCanvas({
           { x: drawing.endX, y: drawing.endY },
         )
       : null;
+  const polygonPreviewPoints = polygonPointer
+    ? [...polygonPoints, polygonPointer]
+    : polygonPoints;
 
   return (
     <div
@@ -561,15 +642,36 @@ export default function FloorCanvas({
         scaleX={scale}
         scaleY={scale}
         draggable={tool === "pan"}
+        dragBoundFunc={(position) =>
+          clampCanvasPosition(position, dimensions, floor, scale)
+        }
         onDragEnd={(event) => {
-          setPan({ x: event.target.x() - baseX, y: event.target.y() - baseY });
+          if (event.target !== stageRef.current) return;
+          const position = clampCanvasPosition(
+            { x: event.target.x(), y: event.target.y() },
+            dimensions,
+            floor,
+            scale,
+          );
+          setPan({ x: position.x - baseX, y: position.y - baseY });
         }}
         onMouseDown={(event) => {
           if (tool === "select" && event.target === event.target.getStage()) {
             onSelect(null);
+          } else if (tool === "polygonRoom") {
+            const point = pointFromPointer();
+            if (point) {
+              const nextPoints = [...polygonPointsRef.current, point];
+              polygonPointsRef.current = nextPoints;
+              setPolygonPoints(nextPoints);
+              setPolygonError("");
+            }
           } else if (tool !== "select" && tool !== "pan") {
             startDrawing();
           }
+        }}
+        onDblClick={() => {
+          if (tool === "polygonRoom") finishPolygonRoom();
         }}
         onMouseMove={moveDrawing}
         onMouseUp={finishDrawing}
@@ -664,6 +766,17 @@ export default function FloorCanvas({
               />
             </Group>
           ))}
+          {tool === "polygonRoom" && polygonPreviewPoints.length > 1 && (
+            <Line
+              points={polygonPreviewPoints.flatMap((point) => [point.x, point.y])}
+              closed={polygonPoints.length >= 3}
+              fill="#1f5fbf22"
+              stroke="#1f5fbf"
+              strokeWidth={55}
+              dash={[240, 150]}
+              listening={false}
+            />
+          )}
           {drawing && tool === "wall" && (
             <Line
               points={[drawing.x, drawing.y, drawing.endX, drawing.endY]}
@@ -774,6 +887,21 @@ export default function FloorCanvas({
       <div className="pointer-events-none absolute bottom-4 left-4 rounded-md border border-[#dfe5ec] bg-white/90 px-2.5 py-1.5 text-[10px] text-[#647286] shadow-sm">
         Grid {stepMm.toLocaleString()} mm · {Math.round(zoom * 100)}%
       </div>
+      {tool === "polygonRoom" && (
+        <div className="absolute right-4 top-4 z-10 max-w-[min(360px,80%)] rounded-md border border-[#cbdcf5] bg-white/95 px-3 py-2 shadow-sm">
+          <p className="text-[10px] font-semibold text-[#345b91]">
+            Freeform room · {polygonPoints.length} corners
+          </p>
+          <p className="mt-1 text-[9px] leading-4 text-[#647286]">
+            Click to add corners; press Enter or double-click to finish. Escape cancels.
+          </p>
+          {polygonError && (
+            <p role="alert" className="mt-1 text-[9px] text-[#a63b34]">
+              {polygonError}
+            </p>
+          )}
+        </div>
+      )}
       {geometryIssues.length > 0 && (
         <div className="absolute left-4 top-4 z-10 max-h-36 max-w-[min(420px,80%)] overflow-y-auto rounded-md border border-[#f0c7c3] bg-white/95 px-3 py-2 shadow-sm">
           <p className="text-[10px] font-semibold text-[#a63b34]">

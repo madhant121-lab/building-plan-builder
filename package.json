@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:geometry": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test src/features/editor/geometry/measurements.test.ts",
+    "test:geometry": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test src/features/editor/geometry/canvas.test.ts src/features/editor/geometry/measurements.test.ts",
     "test:autosave": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test src/features/editor/services/floor-autosave.test.ts",
     "test:export": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --test src/features/editor/exports/drawing-export.test.ts"
   },

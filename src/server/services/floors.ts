@@ -81,7 +81,20 @@ async function updateBuildingFromFloors(buildingId: string): Promise<void> {
 export async function listFloors(buildingId: string): Promise<FloorManagementData> {
   const building = await getBuildingOrThrow(buildingId);
   const floors = await FloorModel.find({ buildingId }).sort({ number: 1 }).exec();
-  const floorSummaries = floors.map(toFloorSummary);
+  const elementCounts = await FloorElementModel.aggregate<{
+    _id: unknown;
+    count: number;
+  }>([
+    { $match: { buildingId: building._id } },
+    { $group: { _id: "$floorId", count: { $sum: 1 } } },
+  ]).exec();
+  const elementCountByFloor = new Map(
+    elementCounts.map((entry) => [String(entry._id), entry.count]),
+  );
+  const floorSummaries = floors.map((floor) => ({
+    ...toFloorSummary(floor),
+    elementCount: elementCountByFloor.get(floor._id.toString()) ?? 0,
+  }));
   const existingNumbers = new Set(floorSummaries.map((floor) => floor.number));
   const missingConfigurations = (building.floorConfigurations ?? []).filter(
     (configuration) => !existingNumbers.has(configuration.number),

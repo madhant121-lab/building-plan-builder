@@ -68,6 +68,7 @@ export default function FloorManagement({ buildingId }: { buildingId: string }) 
   const [formOpen, setFormOpen] = useState(false);
   const [busyFloorId, setBusyFloorId] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [layoutNotice, setLayoutNotice] = useState("");
 
   const refresh = useCallback(async () => {
     const response = await fetch(`/api/buildings/${buildingId}/floors`);
@@ -180,6 +181,40 @@ export default function FloorManagement({ buildingId }: { buildingId: string }) 
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "Unable to generate configured floors.",
+      );
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function generateOfficeLayouts() {
+    setGenerating(true);
+    setError("");
+    setLayoutNotice("");
+    try {
+      const response = await fetch(
+        `/api/buildings/${buildingId}/floors/layouts`,
+        { method: "POST" },
+      );
+      const result = await readResponse<{
+        createdFloors: Array<{ id: string; name: string; elementCount: number }>;
+        skippedFloors: Array<{ id: string; name: string }>;
+      }>(response);
+      await refresh();
+      const generatedElements = result.createdFloors.reduce(
+        (total, floor) => total + floor.elementCount,
+        0,
+      );
+      setLayoutNotice(
+        result.createdFloors.length === 0
+          ? "No layouts were changed because all floors already contain design elements."
+          : `Created ${generatedElements} plan elements across ${result.createdFloors.length} floors.${result.skippedFloors.length > 0 ? ` Preserved ${result.skippedFloors.length} floor${result.skippedFloors.length === 1 ? "" : "s"} that already had drawings.` : ""}`,
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Unable to generate professional office layouts.",
       );
     } finally {
       setGenerating(false);
@@ -312,6 +347,35 @@ export default function FloorManagement({ buildingId }: { buildingId: string }) 
           </section>
         )}
 
+        {building.type === "office" &&
+          building.floorCount === 5 &&
+          floors.length === 5 &&
+          floors.some((floor) => (floor.elementCount ?? 0) === 0) && (
+            <section className="mb-5 flex flex-col gap-3 rounded-xl border border-[#d8e6f7] bg-white px-4 py-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)] sm:flex-row sm:items-center sm:justify-between sm:px-5">
+              <div>
+                <h2 className="text-sm font-semibold text-[#253143]">
+                  Five-floor corporate office plan
+                </h2>
+                <p className="mt-1 max-w-2xl text-xs leading-5 text-[#738197]">
+                  Create distinct reception, workplace, executive, and staff-amenity layouts. Floors with existing drawings are left untouched.
+                </p>
+                {layoutNotice && (
+                  <p role="status" className="mt-2 text-xs font-medium text-[#328153]">
+                    {layoutNotice}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void generateOfficeLayouts()}
+                disabled={generating}
+                className="shrink-0 rounded-md bg-[#1f5fbf] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#174c9d] disabled:opacity-50"
+              >
+                {generating ? "Creating layouts..." : "Create office layouts"}
+              </button>
+            </section>
+          )}
+
         <section className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Building summary">
           <SummaryCard label="Managed floors" value={String(floors.length)} detail={`${building.floorCount} configured`} icon="▤" />
           <SummaryCard label="Total floor height" value={formatDimension(displayedHeight, building.unit)} detail="Sum of managed floor heights" icon="↕" />
@@ -434,6 +498,7 @@ function FloorRow({
             <span>{formatDimension(floor.heightMm, unit)} high</span>
             <span>{formatDimension(floor.lengthMm, unit)} × {formatDimension(floor.widthMm, unit)}</span>
             <span>{formatArea(floor.areaMm2)}</span>
+            <span>{floor.elementCount ?? 0} plan elements</span>
             <span>Modified {formatDate(floor.updatedAt)}</span>
           </div>
         </div>
